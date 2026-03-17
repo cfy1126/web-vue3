@@ -1,0 +1,266 @@
+﻿<template>
+  <div class="jnpf-content-wrapper">
+    <div class="jnpf-content-wrapper-left">
+      <BasicLeftTree v-bind="getLeftTreeBindValue" ref="leftTreeRef" @reload="getTreeView()" @select="handleLeftTreeSelect" />
+    </div>
+    <div class="jnpf-content-wrapper-center">
+      <div class="jnpf-content-wrapper-content">
+        <div id="container"></div>
+      </div>
+    </div>    
+  </div>
+</template>
+
+<script lang="ts" setup>
+
+  import { getDictionaryDataSelector } from '/@/api/systemData/dictionary';
+  import { getDataInterfaceRes } from '/@/api/systemData/dataInterface';
+  import { ref, reactive, onMounted, toRefs, computed, unref, nextTick } from 'vue';
+  import { useMessage } from '/@/hooks/web/useMessage';
+  
+  import { useUserStore } from '/@/store/modules/user';
+  
+  import { BasicLeftTree, TreeActionType } from '/@/components/Tree';
+  
+  import Form from './Form.vue';
+  import Detail from './Detail.vue';
+  
+  import { useRoute } from 'vue-router';
+  
+  import { getSearchFormSchemas } from '/@/components/FormGenerator/src/helper/transform';
+  import { cloneDeep } from 'lodash-es';
+  import columnList from './helper/columnList';
+  import searchList from './helper/searchList';
+  import { dyOptionsList } from '/@/components/FormGenerator/src/helper/config';
+  import AMapLoader from '@amap/amap-jsapi-loader';
+
+  interface State {
+    config: any;
+    columnList: any[];
+    printListOptions: any[];
+    columnBtnsList: any[];
+    customBtnsList: any[];
+    treeFieldNames: any;
+    leftTreeData: any[];
+    leftTreeLoading: boolean;
+    treeActiveId: string;
+    treeActiveNodePath: any;
+    columns: any[];
+    complexColumns: any[];
+    childColumnList: any[];
+    exportList: any[];
+    cacheList: any[];
+    currFlow: any;
+    isCustomCopy: boolean;
+    candidateType: number;
+    currRow: any;
+    workFlowFormData: any;
+    expandObj: any;
+    columnSettingList: any[];
+    searchSchemas: any[];
+    treeRelationObj: any;
+    treeQueryJson: any;
+  }
+
+  const route = useRoute();
+  const { createMessage, createConfirm } = useMessage();
+  
+  
+  const userStore = useUserStore();
+  
+
+  
+  const leftTreeRef = ref<Nullable<TreeActionType>>(null);
+    
+  const defaultSearchInfo = {
+    menuId: route.meta.modelId as string,
+    moduleId:'519741104388571077',
+    superQueryJson: '',
+  };
+  const searchInfo:any = reactive({
+    ...cloneDeep(defaultSearchInfo),
+  });
+  const state = reactive<State>({
+    config: {},
+    columnList: [],
+    printListOptions: [],
+    columnBtnsList: [],
+    customBtnsList: [],
+    treeFieldNames: {
+      children: 'children',
+      title: 'Name',
+      key: 'ID',
+      isLeaf: 'isLeaf',
+    },
+    leftTreeData: [],
+    leftTreeLoading: false,
+    treeActiveId: '',
+    treeActiveNodePath: [],
+    columns: [],
+    complexColumns: [], // 复杂表头
+    childColumnList: [],
+    exportList: [],
+    cacheList: [],
+    currFlow: {},
+    isCustomCopy: false,
+    candidateType: 1,
+    currRow: {},
+    workFlowFormData: {},
+    expandObj: {},
+    columnSettingList: [],
+    searchSchemas: [],
+    treeRelationObj: null,
+    treeQueryJson: {},
+  });
+
+  
+
+  const getLeftTreeBindValue = computed(() => {
+    const key = +new Date();
+    const data: any = {
+      title: '左侧标题',
+      showSearch: true,
+      fieldNames: state.treeFieldNames,
+      defaultExpandAll: true, //异步的时候为false
+      treeData: state.leftTreeData,
+      loading: state.leftTreeLoading,
+      key,
+    };
+    return data;
+  });
+
+  
+
+  
+  function handleLeftTreeSelect(id, _node, nodePath) {
+    if (state.treeActiveId == id) return;
+    state.treeActiveId = id;
+    state.treeActiveNodePath = nodePath;
+    let queryJson: any = {};
+    const isMultiple = !state.treeRelationObj ? false : state.treeRelationObj.searchMultiple;
+    // 左侧树是其他
+    queryJson = { 'bookId': isMultiple ? [state.treeActiveId] : state.treeActiveId };
+    state.treeQueryJson = queryJson;
+    // 无搜索列表
+    handleSearchSubmit({});
+}
+
+
+
+
+
+
+  function initMap() {
+    AMapLoader.load({
+        key: "0820f95f5587499f7c60201e1dbfe31b",
+        version: "2.0",      // 指定要加载的 JSAPI 的版本，缺省时默认为 1.4.15
+        plugins: [          //需要使用的插件
+            'AMap.ToolBar',
+            'AMap.Scale',
+            'AMap.Geolocation',
+            'AMap.PlaceSearch',
+            'AMap.AutoComplete',
+            'AMap.Geocoder',
+            'AMap.CitySearch'
+        ],
+    }).then((AMap) => {
+        const that = this;
+        that.map = new AMap.Map("container", {  //设置地图容器id
+            viewMode: "2D",    //是否为3D地图模式
+            zoom: 5,//5,           //初始化地图级别
+            center: [105.602725, 37.076636], //初始化地图中心点位置
+        });
+
+        // this.showLocation([113.032067, 25.793589])
+        that.geocoder = new AMap.Geocoder()
+        that.map.addControl(new AMap.Scale())  // 在图面添加比例尺控件，展示地图在当前层级和纬度下的比例尺
+        that.map.addControl(new AMap.ToolBar())  //在图面添加鹰眼控件，在地图右下角显示地图的缩略图
+
+    }).catch(e => {
+        console.log(e);
+    })
+
+  }
+
+  function init() {
+    state.config = {};
+    searchInfo.menuId = route.meta.modelId as string;
+
+    state.columnList = columnList;
+    // 有左侧树
+    getTreeView(true);
+
+    
+    getSearchSchemas();
+    
+
+    initMap();
+  }
+  async function getTreeView(isInit = false) {
+    state.leftTreeLoading = true;
+    state.leftTreeData = [];
+    // 数据接口
+    getDataInterfaceRes('512931407853518789').then((res) => {
+      state.leftTreeData = Array.isArray(res.data) ? res.data : [];
+      state.leftTreeLoading = false;
+      if (isInit) reload({ page: 1 });
+    });
+  }
+  function getSearchSchemas() {
+    // 有左侧树，有关联字段
+    for (let i = 0; i < searchList.length; i++) {
+      const e = searchList[i];
+      if (e.id === 'bookId') {
+        state.treeRelationObj = e;
+        break;
+      }
+    }
+    const schemas = getSearchFormSchemas(searchList);
+    state.searchSchemas = schemas;
+    schemas.forEach((cur) => {
+      const config = cur.__config__;
+      if (dyOptionsList.includes(config.jnpfKey)) {
+        if (config.dataType === 'dictionary') {
+          if (!config.dictionaryType) return;
+          getDictionaryDataSelector(config.dictionaryType).then((res) => {
+            updateSchema([{ field: cur.field, componentProps: { options: res.data.list } }]);
+          });
+        }
+        if (config.dataType === 'dynamic') {
+          if (!config.propsUrl) return;
+          const query = { paramList: config.templateJson || [] };
+          getDataInterfaceRes(config.propsUrl, query).then((res) => {
+            const data = Array.isArray(res.data) ? res.data : [];
+            updateSchema([{ field: cur.field, componentProps: { options: data } }]);
+          });
+        }
+      }
+      cur.defaultValue = cur.value;
+    });
+  }
+
+  
+
+  
+
+  
+  function handleSearchSubmit(data) {
+    clearSelectedRowKeys();
+    let obj = {
+      ...defaultSearchInfo,
+      superQueryJson: searchInfo.superQueryJson,
+      ...data,
+      ...(state.treeQueryJson || {})
+    };
+    Object.keys(searchInfo).map(key => {
+      delete searchInfo[key];
+    });
+    for (let [key, value] of Object.entries(obj)) {
+      searchInfo[key.replaceAll('-', '_')] = value;
+    }
+    reload({ page: 1 });
+  }
+  onMounted(() => {
+    init();
+  });
+</script>

@@ -1,0 +1,226 @@
+<!-- <template>
+    <div class="JNPF-common-layout">
+        <div class="JNPF-common-layout-left">
+            <div class="JNPF-common-title">
+                <h2>用户抄表数据导航</h2>
+            </div>
+            <div class="block">
+                <el-date-picker v-model="query.QueryDate" type="month" placeholder="选择月份" format="yyyy-MM"
+                    value-format="yyyy-MM">
+                </el-date-picker>
+            </div>
+            <el-tree v-loading="listLoading" :data="treeData" :props="treeProps" highlight-current ref="treeBox"
+                @node-click="handleNodeClick" class="JNPF-common-el-tree" node-key="id">
+            </el-tree>
+        </div>
+        <div class="JNPF-common-layout-center">
+            <div class="JNPF-common-layout-main JNPF-flex-main">
+                <div id="container"></div>
+
+            </div>
+        </div>
+
+    </div>
+</template>
+<style >
+#container {
+    padding: 0px;
+    margin: 0px;
+    width: 100%;
+    height: 100%;
+}
+.custom-input-card {
+    width: 18rem;
+     
+}
+
+.custom-input-card .btn:last-child {
+    margin-left: 1rem; 
+}
+
+.content-window-card {
+    position: relative;
+    width: 23rem;
+    padding: 0.75rem 0 0 1.25rem;
+    box-shadow: none;
+    bottom: 0;
+    left: 0;font-size: 14px;
+}
+
+.content-window-card p {
+    height: 2rem; 
+}
+</style>
+<script>
+import request from '@/utils/request'
+import { getDictionaryDataSelector } from '@/api/systemData/dictionary'
+import { getDataInterfaceRes } from '@/api/systemData/dataInterface'
+import AMapLoader from '@amap/amap-jsapi-loader';
+
+export default {
+    components: {},
+    data() {
+        return {
+            listLoading: false,
+            filterText: undefined,
+            query: {
+                Nodelevel: undefined,
+                NodeId: undefined,
+                QueryDate: this.getDefaultDate(),
+                Name: undefined
+            },
+            treeProps: {
+                children: 'children',
+                label: 'fullName',
+                value: 'id',
+            },
+            formVisible: false,
+            treeData: [],
+        }
+    },
+    computed: {
+        menuId() {
+            return this.$route.meta.modelId || ''
+        }
+    },
+    watch: {
+
+    },
+    mounted() {
+        this.initMap();
+    },
+    created() {
+        this.getTreeView()
+    },
+
+    methods: {
+        initMap() {
+            AMapLoader.load({
+                key: "0820f95f5587499f7c60201e1dbfe31b",
+                version: "2.0",      // 指定要加载的 JSAPI 的版本，缺省时默认为 1.4.15
+                plugins: [          //需要使用的插件
+                    'AMap.ToolBar',
+                    'AMap.Scale',
+                    'AMap.Geolocation',
+                    'AMap.PlaceSearch',
+                    'AMap.AutoComplete',
+                    'AMap.Geocoder',
+                    'AMap.CitySearch'
+                ],
+            }).then((AMap) => {
+                const that = this;
+                that.map = new AMap.Map("container", {  //设置地图容器id
+                    viewMode: "2D",    //是否为3D地图模式
+                    zoom: 5,//5,           //初始化地图级别
+                    center: [105.602725, 37.076636], //初始化地图中心点位置
+                });
+
+                // this.showLocation([113.032067, 25.793589])
+                that.geocoder = new AMap.Geocoder()
+                that.map.addControl(new AMap.Scale())  // 在图面添加比例尺控件，展示地图在当前层级和纬度下的比例尺
+                that.map.addControl(new AMap.ToolBar())  //在图面添加鹰眼控件，在地图右下角显示地图的缩略图
+
+            }).catch(e => {
+                console.log(e);
+            })
+        },
+
+        showLocation(data) {
+            data.forEach((element, index) => {
+                let marker = new AMap.Marker({
+                    position: new AMap.LngLat(data[index].Lng, data[index].Lat) 
+                })
+                // this.map.clearMap() 
+                this.map.add(marker) 
+                this.map.panTo([data[index].Lng, data[index].Lat]); 
+                var lnglat=[data[index].Lng, data[index].Lat];
+                marker.setPosition(lnglat);
+                if(data.length==1)
+                {
+                    this.map.setZoomAndCenter(15, lnglat); 
+                }
+                //var newCenter = map.getCenter();
+                marker.on("click", () => {
+                    var info = [];
+                    info.push("<div class='input-card content-window-card'><div>抄表信息</div> ");
+                    info.push("<div style=\"padding:7px 0px 0px 0px;\"><h4>用户名:" + data[index].Name == null ? "空" : data[index].Name + "</h4>");
+                    info.push("<p class='input-item'>抄表时间:" + this.formatDateTime(data[index].ReadTime) + "</p>");
+                    info.push("<p class='input-item'>住址:" + data[index].Address + "</p></div></div>");
+                    var infoWindow = new AMap.InfoWindow({
+                        position: new AMap.LngLat(data[index].Lng, data[index].Lat),
+                        offset: new AMap.Pixel(0, -30),
+                        content: info.join(""),
+                    });
+                    infoWindow.open(this.map);
+                })
+            });
+        },
+        getTreeView() {
+            this.listLoading = true
+            request({
+                url: `/api/Water/AppReader/GetDistrictBookTree`,
+                method: 'GET'
+            }).then(res => {
+                this.treeData = res.data.trees;
+            }).finally(() => {
+                this.listLoading = false
+            })
+        },
+        reset() {
+            for (let key in this.query) {
+                this.query[key] = undefined
+            }
+        },
+        formatDateTime(value) {
+            const options = {
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+            };
+            return new Intl.DateTimeFormat('zh-CN', options).format(value);
+        },
+        getDefaultDate() {
+            const currentDate = new Date();
+            const year = currentDate.getFullYear();
+            const month = String(currentDate.getMonth() + 1).padStart(2, '0');
+            return `${year}-${month}`;
+        },
+        handleNodeClick(val) {
+            if (this.query.QueryDate == undefined) {
+                this.$message.error("请先选择月份");
+                return
+            }
+            console.log(val)
+            if (val.level == 0) return
+            this.query.NodeId = val.id
+            this.query.Nodelevel = val.level
+            this.query.Name = val.fullName
+            request({
+                url: `/api/Water/AppReader/ClickSingleNodePath`,
+                method: "POST",
+                data: this.query,
+            })
+                .then((res) => {
+                    this.map.clearMap()// 清除所有覆盖物（点标志）
+                    if (res.data.Status) {
+                        // this.showLocation([113.032067, 25.793589])
+                        this.showLocation(res.data.ResultObj)
+                    }
+                    else {
+                        this.$message.error(res.data.Message)
+                        return
+                    }
+                })
+                .finally(() => {
+
+                });
+
+        },
+
+    },
+
+}
+</script> -->
