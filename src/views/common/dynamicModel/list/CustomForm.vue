@@ -36,7 +36,7 @@
 </template>
 <script lang="ts" setup>
   //  modify by harr
-  import { customPost, createModel, getModelInfo, getConfigData , getConfigClassData,printPdf } from '/@/api/onlineDev/visualDev';
+  import { customPost, createModel, updateModel, getModelInfo, getConfigData , getConfigClassData,printPdf } from '/@/api/onlineDev/visualDev';
   import { getDataInterfaceRes } from '/@/api/systemData/dataInterface';
   import { reactive, toRefs, nextTick, ref, unref } from 'vue';
   import { createAsyncComponent } from '/@/utils/factory/createAsyncComponent';
@@ -80,6 +80,7 @@
   });
   const { config, formConf, key, loading } = toRefs(state);
   const Parser = createAsyncComponent(() => import('/@/components/FormGenerator/src/components/Parser.vue'));
+  const emit = defineEmits(['reload']);
 
   defineExpose({ init,initConfigData });
 
@@ -140,8 +141,11 @@
     form.formData = data;
   }
   function init(data) {
+    console.log(data);
     state.config = data;
     state.formData = {};
+    // 功能1: 设置dataForm.id，用于提交时判断是新增还是编辑
+    state.dataForm.id = data.id || '';
     openForm();
     nextTick(() => {
       setTimeout(() => {
@@ -290,6 +294,8 @@
             if (callback && typeof callback === 'function') callback();
             setFormProps({ confirmLoading: false });
             setFormProps({ visible: false });
+            // 功能1: 添加 afterType 处理，修改备注后刷新列表
+            if (state.config.afterType == "1") emit('reload');
           })
           .catch(() => {
             setFormProps({ confirmLoading: false });
@@ -312,21 +318,35 @@
           if (callback && typeof callback === 'function') callback();
           setFormProps({ confirmLoading: false });
           setFormProps({ visible: false });
+          // 功能1: 添加 afterType 处理，修改备注后刷新列表
+          if (state.config.afterType == "1") emit('reload');
         })
         .catch(() => {
           setFormProps({ confirmLoading: false });
         });
     } else {
+      // 功能1: 根据是否有id判断是新增还是编辑
+      data.id = state.dataForm.id;
       const formData = { ...state.formData, ...data };
       state.dataForm.data = JSON.stringify(formData);
       console.log(state.dataForm);
- 
-      createModel(state.config.modelId, state.dataForm)
+
+      // 使用 recordModelId (列表的modelId) 而不是 modelId (表单的modelId)
+      const modelId = state.config.recordModelId || state.config.modelId;
+
+      // 如果有id则使用updateModel (PUT)，否则使用createModel (POST)
+      const apiCall = state.dataForm.id
+        ? updateModel(modelId, state.dataForm)
+        : createModel(modelId, state.dataForm);
+
+      apiCall
         .then(res => {
           createMessage.success(res.msg);
           if (callback && typeof callback === 'function') callback();
           setFormProps({ confirmLoading: false });
           setFormProps({ visible: false });
+          // 功能1: 添加 afterType 处理，修改备注后刷新列表
+          if (state.config.afterType == "1") emit('reload');
         })
         .catch(() => {
           setFormProps({ confirmLoading: false });

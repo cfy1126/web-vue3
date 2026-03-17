@@ -278,7 +278,7 @@
     <ExportModal @register="registerExportModal" @download="handleDownload" />
     <ImportModal @register="registerImportModal" @reload="reload" />
     <SuperQueryModal @register="registerSuperQueryModal" @superQuery="handleSuperQuery" />
-    <CustomForm ref="customFormRef" />
+    <CustomForm ref="customFormRef" @reload="reload" />
     <CustomBatchForm ref="customBatchFormRef" />
     <PrintSelect @register="registerPrintSelect" @change="handleShowBrowse" />
     <PrintBrowse @register="registerPrintBrowse" />
@@ -998,6 +998,7 @@ function handleDelete(id) {
 }
 // 行自定义按钮点击事件
 function customBtnsHandle(item, record, index) {
+  console.log(item,record,index);
   if (item.event.btnType == 1) handlePopup(item.event, record);
   if (item.event.btnType == 2) handleScriptFunc(item.event, record, index);
   if (item.event.btnType == 3) handleInterface(item.event, record);
@@ -1087,6 +1088,7 @@ function handlePopup(item, record) {
     ...item,
     recordModelId: props.modelId,
     record: toRaw(record),
+    id: record.id, // 功能1: 传递record.id，确保CustomForm能正确设置dataForm.id
     isPreview: props.isPreview,
     webType: state.config.webType,
   };
