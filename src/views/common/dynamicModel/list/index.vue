@@ -5,8 +5,14 @@
         @select="handleLeftTreeSelect" />
     </div>
     <div class="jnpf-content-wrapper-center">
-      <div class="jnpf-content-wrapper-search-box" v-if="columnData.searchList?.length">
-        <BasicForm  ref="basicFormRef" @register="registerSearchForm" :schemas="searchSchemas" :columnOptions="columnOptions"
+      <!-- 子查询模式头部：← 标题 / 取消按钮（复用 PageSubHeader 公共组件） -->
+      <PageSubHeader v-if="state.queryFormVisible" :title="state.queryFormConfig.title" @close="closeQueryFormView" />
+      <!-- 搜索表单：复用同一 BasicForm，子查询模式切换为子模块 schemas -->
+      <div class="jnpf-content-wrapper-search-box"
+        v-if="state.queryFormVisible ? state.queryFormConfig.searchSchemas?.length : columnData.searchList?.length">
+        <BasicForm ref="basicFormRef" @register="registerSearchForm"
+          :schemas="state.queryFormVisible ? state.queryFormConfig.searchSchemas : searchSchemas"
+          :columnOptions="columnOptions"
           @advanced-change="redoHeight" @submit="handleSearchSubmit" @reset="handleSearchReset"
           @add-field="handleSetRelationData" class="search-form">
         </BasicForm>
@@ -325,6 +331,7 @@ import { downloadByUrl } from '/@/utils/file/download';
 import { useRoute } from 'vue-router';
 import { getScriptFunc, onlineUtils, getDateTimeUnit, getTimeUnit, thousandsFormat } from '/@/utils/jnpf';
 import { FilterOutlined } from '@ant-design/icons-vue';
+import { PageSubHeader } from '/@/components/Page';
 import { getSearchFormSchemas } from '/@/components/FormGenerator/src/helper/transform';
 import { dyOptionsList, systemComponentsList } from '/@/components/FormGenerator/src/helper/config';
 import { JnpfRelationForm } from '/@/components/Jnpf';
@@ -365,6 +372,9 @@ interface State {
   treeQueryJson: any;
   customRow: any;
   customCell: any;
+  // 子查询窗体状态
+  queryFormVisible: boolean;
+  queryFormConfig: { title: string; modelId: string; mappedParams: any; searchSchemas: any[]; columns: any[]; columnData: any };
 }
 
   const emit = defineEmits(['register', 'reload']);
@@ -435,9 +445,14 @@ interface State {
     treeQueryJson: {},
     customRow: null,
     customCell: null,
+    // 子查询窗体状态
+    queryFormVisible: false,
+    queryFormConfig: { title: '', modelId: '', mappedParams: {}, searchSchemas: [], columns: [], columnData: {} },
   });
+  // 子查询独立的 searchInfo，避免污染父级查询参数
+  const childQuerySearchInfo = reactive({ modelId: '', menuId: '', queryJson: '', superQueryJson: '' });
   const { columnData, flowList, childColumnList, searchSchemas, columnOptions } = toRefs(state);
-  const [registerSearchForm, { updateSchema, resetFields, submit: searchFormSubmit,getFormModel }] = useForm({
+  const [registerSearchForm, { updateSchema, resetFields, setFieldsValue, submit: searchFormSubmit,getFormModel }] = useForm({
     baseColProps: { span: 6 },
     showActionButtonGroup: true,
     showAdvancedButton: true,
@@ -514,6 +529,17 @@ const getPagination = computed(() => {
 const getChildTableStyle = computed(() => (state.columnData.type == 3 || state.columnData.type == 5 ? 1 : state.columnData.childTableStyle));
 const getColumns = computed(() => (unref(getChildTableStyle) == 2 || state.columnData.type == 4 ? state.columns : state.complexColumns));
 const getTableBindValue = computed(() => {
+  // 子查询模式：使用子模块列和独立 searchInfo，分页遵循子模块自身配置
+  if (state.queryFormVisible) {
+    const cd = state.queryFormConfig.columnData || {};
+    const childPagination = ([3, 5].includes(cd.type) || !cd.hasPage) ? false : { pageSize: cd.pageSize || 20 };
+    return {
+      columns: state.queryFormConfig.columns,
+      pagination: childPagination,
+      searchInfo: childQuerySearchInfo,
+      clearSelectOnPageChange: true,
+    };
+  }
   let columns = unref(getColumns);
   if (state.config.enableFlow) columns.push({ title: '状态', dataIndex: 'flowState', width: 100 });
   const data: any = {
@@ -1003,6 +1029,7 @@ function customBtnsHandle(item, record, index) {
   if (item.event.btnType == 2) handleScriptFunc(item.event, record, index);
   if (item.event.btnType == 3) handleInterface(item.event, record);
   if (item.event.btnType == 4) handleConfigPopup(item.event, record);
+  if (item.event.btnType == 6) handleQueryPopup(item.event, record);
 }
 
 // 批量按钮点击事件 add by harry
@@ -1070,6 +1097,9 @@ function customHeadBtnsHandle(item) {
   if (item.event.btnType == 3) {
     handleInterface(item.event, firstRow);
   }
+  if (item.event.btnType == 6) {
+    handleQueryPopup(item.event, firstRow);
+  }
 }
 
 function handleBatchPopup(item, record) {
@@ -1110,6 +1140,63 @@ function handleConfigPopup(item, record) {
   console.log(data);
   customFormRef.value?.init(data);
   customFormRef.value?.initConfigData(record.KeyName);
+}
+// 子查询窗体：提取赋值规则参数，切换 BasicForm/BasicTable 到子模块数据源
+async function handleQueryPopup(item, record) {
+  if (!item.modelId) return createMessage.warning('未配置查询模块');
+  // 按 formOptions 赋值规则映射父行字段 → 子查询条件
+  const mappedParams: any = {};
+  if (item.formOptions?.length) {
+    for (const option of item.formOptions) {
+      const val = toRaw(record)[option.currentField];
+      if (val !== undefined && val !== null && val !== '') mappedParams[option.field] = val;
+    }
+  }
+  // 加载子模块配置，构建搜索 schemas 和表格列
+  const res = await getConfigData(item.modelId);
+  if (!res.data) return createMessage.error('加载子模块配置失败');
+  const childColumnData = res.data.columnData ? JSON.parse(res.data.columnData) : {};
+  // 构建搜索 schemas，映射参数预填为默认值
+  const schemas = childColumnData.searchList?.length ? getSearchFormSchemas(childColumnData.searchList) : [];
+  schemas.forEach(s => {
+    if (Object.prototype.hasOwnProperty.call(mappedParams, s.field)) {
+      s.defaultValue = mappedParams[s.field];
+      s.value = mappedParams[s.field];
+    }
+  });
+  // 构建表格列（与主表 getColumnList 方式一致）
+  const columns = (childColumnData.columnList || [])
+    .filter((o: any) => !o.prop?.includes('-'))
+    .map((o: any) => ({ ...o, title: o.label, dataIndex: o.prop, align: o.align, fixed: o.fixed === 'none' ? false : o.fixed, width: o.width || 100 }));
+  // 设置子查询 searchInfo，映射参数作为固定查询条件
+  childQuerySearchInfo.modelId = item.modelId;
+  childQuerySearchInfo.queryJson = Object.keys(mappedParams).length ? JSON.stringify(mappedParams) : '';
+  state.queryFormConfig = { title: item.popupTitle || '查询窗体', modelId: item.modelId, mappedParams, searchSchemas: schemas, columns, columnData: childColumnData };
+  state.queryFormVisible = true;
+  // 等待 DOM 更新后：先重置清空旧值，再把映射参数直接写入表单字段
+  await nextTick();
+  await resetFields();
+  if (Object.keys(mappedParams).length) setFieldsValue(mappedParams);
+  reload({ page: 1 });
+}
+// 关闭子查询窗体，恢复父级列表并重置搜索表单
+async function closeQueryFormView() {
+  state.queryFormVisible = false;
+  await nextTick();
+  resetFields();
+  reload({ page: 1 });
+}
+// 子查询搜索表单提交：合并映射参数 + 表单输入参数
+function handleChildQuerySearch(data) {
+  const obj: any = { ...state.queryFormConfig.mappedParams };
+  for (const [key, value] of Object.entries(data)) {
+    if (value !== undefined && value !== null && value !== '') {
+      if (Array.isArray(value)) { if ((value as any[]).length) obj[key] = value; }
+      else obj[key] = value;
+    }
+  }
+  childQuerySearchInfo.queryJson = JSON.stringify(obj) === '{}' ? '' : JSON.stringify(obj);
+  reload({ page: 1 });
 }
 function handleScriptFunc(item, record, index) {
   const parameter = { data: record, index, refresh: reload, onlineUtils };
@@ -1521,6 +1608,8 @@ function handleSuperQuery(superQueryJson) {
   reload({ page: 1 });
 }
 function handleSearchSubmit(data) {
+  // 子查询模式：转发到子查询搜索处理
+  if (state.queryFormVisible) return handleChildQuerySearch(data);
   console.log('handleSearchSubmit', data);
   // add by he 搜索的时候判断必填项
   const list = JSON.parse(state.config.columnData).searchList
@@ -1562,6 +1651,11 @@ function handleSearchSubmit(data) {
   reload({ page: 1 });
 }
 function handleSearchReset() {
+  // 子查询模式：重置时保留映射参数，只清搜索条件
+  if (state.queryFormVisible) {
+    childQuerySearchInfo.queryJson = JSON.stringify(state.queryFormConfig.mappedParams);
+    return reload({ page: 1 });
+  }
   searchFormSubmit();
 }
 function handleRowForm(record) {
